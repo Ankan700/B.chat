@@ -1,0 +1,9 @@
+{
+  "appId": "com.ankan.bchat",
+  "appName": "B Chat",
+  "webDir": "public",
+  "server": {
+    "url": "https://black-dream-5de4.pramanikankan69.workers.dev",
+    "cleartext": false
+  }
+}
