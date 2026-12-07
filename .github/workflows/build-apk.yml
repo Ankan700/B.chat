@@ -15,14 +15,33 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Setup Capacitor & Android
+      - name: Setup Capacitor, Icon & Native Bridge
         run: |
           npm install
           npx cap add android || true
           npx cap sync android
-          python3 -c '
-          p = "android/app/src/main/AndroidManifest.xml"
-          s = open(p).read()
+          python3 - << 'PY'
+          import os, urllib.request
+
+          # 1. Copy/generate B Chat Purple-Teal icon into all mipmap folders
+          from PIL import Image, ImageDraw, ImageFont
+          sizes = {"mdpi":48, "hdpi":72, "xhdpi":96, "xxhdpi":144, "xxxhdpi":192}
+          for d, sz in sizes.items():
+              p = f"android/app/src/main/res/mipmap-{d}"
+              os.makedirs(p, exist_ok=True)
+              img = Image.new("RGBA", (sz, sz), (0,0,0,0))
+              dr = ImageDraw.Draw(img)
+              dr.rounded_rectangle([0,0,sz-1,sz-1], radius=int(sz*0.24), fill=(124,58,237,255))
+              pad = int(sz*0.18)
+              dr.ellipse([pad,pad,sz-pad,sz-pad], fill=(20,184,166,255))
+              f = ImageFont.load_default()
+              dr.text((sz//2-4, sz//2-6), "B", fill=(255,255,255,255), font=f)
+              img.save(f"{p}/ic_launcher.png")
+              img.save(f"{p}/ic_launcher_round.png")
+
+          # 2. Update AndroidManifest.xml
+          mp = "android/app/src/main/AndroidManifest.xml"
+          ms = open(mp).read()
           perms = """
           <uses-permission android:name="android.permission.CAMERA" />
           <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -31,12 +50,100 @@ jobs:
           <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
           <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
           """
-          if "RECORD_AUDIO" not in s:
-              s = s.replace("<application", perms + "\n    <application")
-          if "supportsPictureInPicture" not in s:
-              s = s.replace("<activity", "<activity android:supportsPictureInPicture=\"true\"", 1)
-          open(p, "w").write(s)
-          '
+          if "RECORD_AUDIO" not in ms:
+              ms = ms.replace("<application", perms + "\n    <application")
+          if "supportsPictureInPicture" not in ms:
+              ms = ms.replace("<activity", '<activity android:supportsPictureInPicture="true" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"', 1)
+          if "BChatCallService" not in ms:
+              ms = ms.replace("</application>", '    <service android:name=".BChatCallService" android:foregroundServiceType="microphone" android:exported="false" />\n    </application>')
+          open(mp, "w").write(ms)
+
+          # 3. Add BChatCallService.java
+          pkg_dir = "android/app/src/main/java/com/ankan/bchat"
+          os.makedirs(pkg_dir, exist_ok=True)
+          open(f"{pkg_dir}/BChatCallService.java", "w").write("""package com.ankan.bchat;
+          import android.app.*;
+          import android.content.*;
+          import android.os.*;
+          import androidx.core.app.NotificationCompat;
+
+          public class BChatCallService extends Service {
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  String chId = "bchat_call_channel";
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      NotificationChannel ch = new NotificationChannel(chId, "B Chat Active Call", NotificationManager.IMPORTANCE_LOW);
+                      getSystemService(NotificationManager.class).createNotificationChannel(ch);
+                  }
+                  Notification n = new NotificationCompat.Builder(this, chId)
+                      .setContentTitle("B Chat Call / VC Active")
+                      .setContentText("Microphone running in background")
+                      .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                      .setOngoing(true)
+                      .build();
+                  startForeground(101, n);
+                  return START_STICKY;
+              }
+              @Override public IBinder onBind(Intent i) { return null; }
+          }
+          """)
+
+          # 4. Add Native JS Bridge + PiP in MainActivity.java
+          open(f"{pkg_dir}/MainActivity.java", "w").write("""package com.ankan.bchat;
+          import android.app.PictureInPictureParams;
+          import android.content.*;
+          import android.media.AudioManager;
+          import android.os.*;
+          import android.webkit.JavascriptInterface;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              private boolean inActiveCall = false;
+
+              @Override
+              public void onStart() {
+                  super.onStart();
+                  if (this.bridge != null && this.bridge.getWebView() != null) {
+                      this.bridge.getWebView().addJavascriptInterface(new Object() {
+                          @JavascriptInterface
+                          public void setInCall(boolean active) {
+                              inActiveCall = active;
+                              Intent i = new Intent(MainActivity.this, BChatCallService.class);
+                              if (active) {
+                                  if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+                                  else startService(i);
+                              } else {
+                                  stopService(i);
+                              }
+                          }
+                          @JavascriptInterface
+                          public void setSpeaker(boolean on) {
+                              AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                              if (am != null) {
+                                  am.setMode(on ? AudioManager.MODE_IN_COMMUNICATION : AudioManager.MODE_NORMAL);
+                                  am.setSpeakerphoneOn(on);
+                              }
+                          }
+                          @JavascriptInterface
+                          public void enterPip() {
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                  runOnUiThread(() -> enterPictureInPictureMode(new PictureInPictureParams.Builder().build()));
+                              }
+                          }
+                      }, "BChatNative");
+                  }
+              }
+
+              @Override
+              public void onUserLeaveHint() {
+                  super.onUserLeaveHint();
+                  if (inActiveCall && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      enterPictureInPictureMode(new PictureInPictureParams.Builder().build());
+                  }
+              }
+          }
+          """)
+          PY
       - name: Build Debug APK
         working-directory: android
         run: ./gradlew assembleDebug
@@ -44,3 +151,4 @@ jobs:
         with:
           name: B-Chat-Native-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          
