@@ -31,7 +31,6 @@ jobs:
           python3 - << 'PYEOF'
           import os, zlib, struct
 
-          # 1. Pure-Python PNG Icon (No PIL required)
           def make_png(size):
               raw = bytearray()
               for y in range(size):
@@ -41,7 +40,6 @@ jobs:
                       r = int(106 * (1 - nx) + 20 * nx)
                       g = int(90 * (1 - ny) + 210 * ny)
                       b = int(235 * (1 - nx) + 195 * nx)
-                      # White center "B" badge
                       if 0.22 <= nx <= 0.78 and 0.20 <= ny <= 0.80:
                           r, g, b = 255, 255, 255
                           if 0.36 <= nx <= 0.64 and 0.30 <= ny <= 0.70:
@@ -62,7 +60,6 @@ jobs:
                   with open(os.path.join(d, fn), 'wb') as f:
                       f.write(png)
 
-          # 2. Patch AndroidManifest.xml
           mp = 'android/app/src/main/AndroidManifest.xml'
           ms = open(mp).read()
           perms = """    <uses-permission android:name="android.permission.INTERNET" />
@@ -77,12 +74,11 @@ jobs:
           if 'RECORD_AUDIO' not in ms:
               ms = ms.replace('<application', perms + '\n    <application', 1)
           if 'supportsPictureInPicture' not in ms:
-              ms = ms.replace('<activity', '<activity android:supportsPictureInPicture="true" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"', 1)
+              ms = ms.replace('<activity', '<activity android:supportsPictureInPicture="true"', 1)
           if 'BChatCallService' not in ms:
               ms = ms.replace('</application>', '        <service android:name=".BChatCallService" android:exported="false" android:foregroundServiceType="microphone" />\n    </application>', 1)
           open(mp, 'w').write(ms)
 
-          # 3. Write BChatCallService.java
           pkg_dir = 'android/app/src/main/java/com/ankan/bchat'
           os.makedirs(pkg_dir, exist_ok=True)
           with open(os.path.join(pkg_dir, 'BChatCallService.java'), 'w') as f:
@@ -123,7 +119,6 @@ jobs:
           }
           """)
 
-          # 4. Write MainActivity.java (Capacitor 6 getBridge() + Smooth Back + Native Audio/PiP)
           with open(os.path.join(pkg_dir, 'MainActivity.java'), 'w') as f:
               f.write("""package com.ankan.bchat;
 
@@ -136,28 +131,26 @@ jobs:
           import android.util.Rational;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebView;
-          import androidx.activity.OnBackPressedCallback;
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
-                  WebView wv = getBridge().getWebView();
-                  if (wv != null) {
-                      wv.addJavascriptInterface(new BChatNative(), "BChatNative");
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      getBridge().getWebView().addJavascriptInterface(new BChatNative(), "BChatNative");
                   }
-                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-                      @Override
-                      public void handleOnBackPressed() {
-                          WebView view = getBridge().getWebView();
-                          if (view != null && view.canGoBack()) {
-                              view.goBack();
-                          } else {
-                              moveTaskToBack(true);
-                          }
-                      }
-                  });
+              }
+
+              @Override
+              @SuppressWarnings("deprecation")
+              public void onBackPressed() {
+                  WebView view = (getBridge() != null) ? getBridge().getWebView() : null;
+                  if (view != null && view.canGoBack()) {
+                      view.goBack();
+                  } else {
+                      moveTaskToBack(true);
+                  }
               }
 
               public class BChatNative {
