@@ -20,13 +20,35 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Auto-Unzip public/*.zip
+        run: |
+          python3 - << 'PYEOF'
+          import glob, zipfile, shutil, os
+          zips = glob.glob('public/*.zip')
+          if zips:
+              zp = sorted(zips)[-1]
+              print("Extracting:", zp)
+              os.makedirs('/tmp/bchat_unz', exist_ok=True)
+              with zipfile.ZipFile(zp, 'r') as z:
+                  z.extractall('/tmp/bchat_unz')
+              src = '/tmp/bchat_unz/public' if os.path.isdir('/tmp/bchat_unz/public') else '/tmp/bchat_unz'
+              for root, dirs, files in os.walk(src):
+                  rel = os.path.relpath(root, src)
+                  dest_dir = os.path.join('public', rel) if rel != '.' else 'public'
+                  os.makedirs(dest_dir, exist_ok=True)
+                  for fn in files:
+                      shutil.copy2(os.path.join(root, fn), os.path.join(dest_dir, fn))
+              for zf in zips:
+                  os.remove(zf)
+          PYEOF
+
       - name: Setup Capacitor & Android
         run: |
           npm install
           npx cap add android || true
           npx cap sync android
 
-      - name: Generate App Icon, Manifest & Native Bridge
+      - name: Generate App Icon, Manifest & Hybrid Native Bridge
         run: |
           python3 - << 'PYEOF'
           import os, zlib, struct
@@ -126,6 +148,8 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
           import android.media.AudioManager;
+          import android.net.ConnectivityManager;
+          import android.net.NetworkInfo;
           import android.os.Build;
           import android.os.Bundle;
           import android.util.Rational;
@@ -134,11 +158,23 @@ jobs:
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
+              private static final String LIVE_URL = "https://black-dream-5de4.pramanikankan69.workers.dev";
+
+              private boolean isOnline() {
+                  ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                  NetworkInfo ni = (cm != null) ? cm.getActiveNetworkInfo() : null;
+                  return ni != null && ni.isConnected();
+              }
+
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
-                  if (getBridge() != null && getBridge().getWebView() != null) {
-                      getBridge().getWebView().addJavascriptInterface(new BChatNative(), "BChatNative");
+                  WebView wv = (getBridge() != null) ? getBridge().getWebView() : null;
+                  if (wv != null) {
+                      wv.addJavascriptInterface(new BChatNative(), "BChatNative");
+                      if (isOnline()) {
+                          wv.post(() -> wv.loadUrl(LIVE_URL));
+                      }
                   }
               }
 
